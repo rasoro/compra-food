@@ -1,0 +1,125 @@
+[
+    {
+        "label": "annotations",
+        "importPath": "__future__",
+        "description": "__future__",
+        "isExtraImport": true,
+        "detail": "__future__",
+        "documentation": {}
+    },
+    {
+        "label": "base64",
+        "kind": 6,
+        "isExtraImport": true,
+        "importPath": "base64",
+        "description": "base64",
+        "detail": "base64",
+        "documentation": {}
+    },
+    {
+        "label": "json",
+        "kind": 6,
+        "isExtraImport": true,
+        "importPath": "json",
+        "description": "json",
+        "detail": "json",
+        "documentation": {}
+    },
+    {
+        "label": "re",
+        "kind": 6,
+        "isExtraImport": true,
+        "importPath": "re",
+        "description": "re",
+        "detail": "re",
+        "documentation": {}
+    },
+    {
+        "label": "unicodedata",
+        "kind": 6,
+        "isExtraImport": true,
+        "importPath": "unicodedata",
+        "description": "unicodedata",
+        "detail": "unicodedata",
+        "documentation": {}
+    },
+    {
+        "label": "Path",
+        "importPath": "pathlib",
+        "description": "pathlib",
+        "isExtraImport": true,
+        "detail": "pathlib",
+        "documentation": {}
+    },
+    {
+        "label": "TypedDict",
+        "importPath": "typing",
+        "description": "typing",
+        "isExtraImport": true,
+        "detail": "typing",
+        "documentation": {}
+    },
+    {
+        "label": "SectionCandidate",
+        "kind": 6,
+        "importPath": ".specify.scripts.bash.markdown_sections",
+        "description": ".specify.scripts.bash.markdown_sections",
+        "peekOfCode": "class SectionCandidate(TypedDict):\n    heading: str\n    line: int\nclass SectionDiagnostic(TypedDict):\n    code: str\n    preset: str\n    contribution: str\n    artifact: str\n    selector: str\n    match_count: int",
+        "detail": ".specify.scripts.bash.markdown_sections",
+        "documentation": {}
+    },
+    {
+        "label": "SectionDiagnostic",
+        "kind": 6,
+        "importPath": ".specify.scripts.bash.markdown_sections",
+        "description": ".specify.scripts.bash.markdown_sections",
+        "peekOfCode": "class SectionDiagnostic(TypedDict):\n    code: str\n    preset: str\n    contribution: str\n    artifact: str\n    selector: str\n    match_count: int\n    candidates: list[SectionCandidate]\n    remediation: str\nclass SectionReplacementError(ValueError):",
+        "detail": ".specify.scripts.bash.markdown_sections",
+        "documentation": {}
+    },
+    {
+        "label": "SectionReplacementError",
+        "kind": 6,
+        "importPath": ".specify.scripts.bash.markdown_sections",
+        "description": ".specify.scripts.bash.markdown_sections",
+        "peekOfCode": "class SectionReplacementError(ValueError):\n    \"\"\"A section selector did not identify exactly one eligible heading.\"\"\"\n    def __init__(self, details: SectionDiagnostic):\n        self.details = details\n        super().__init__(json.dumps(details, ensure_ascii=True))\ndef validate_section_selector(strategy: str, selector: object, *, present: bool) -> None:\n    \"\"\"Validate opt-in selector metadata without silently changing strategies.\"\"\"\n    if strategy != \"replace-section\":\n        if present:\n            raise ValueError(\"selector is only valid with strategy 'replace-section'\")",
+        "detail": ".specify.scripts.bash.markdown_sections",
+        "documentation": {}
+    },
+    {
+        "label": "validate_section_selector",
+        "kind": 2,
+        "importPath": ".specify.scripts.bash.markdown_sections",
+        "description": ".specify.scripts.bash.markdown_sections",
+        "peekOfCode": "def validate_section_selector(strategy: str, selector: object, *, present: bool) -> None:\n    \"\"\"Validate opt-in selector metadata without silently changing strategies.\"\"\"\n    if strategy != \"replace-section\":\n        if present:\n            raise ValueError(\"selector is only valid with strategy 'replace-section'\")\n        return\n    if (\n        not isinstance(selector, str)\n        or not selector\n        or selector != selector.lower()",
+        "detail": ".specify.scripts.bash.markdown_sections",
+        "documentation": {}
+    },
+    {
+        "label": "replace_section",
+        "kind": 2,
+        "importPath": ".specify.scripts.bash.markdown_sections",
+        "description": ".specify.scripts.bash.markdown_sections",
+        "peekOfCode": "def replace_section(\n    content: str,\n    replacement: str,\n    selector: str,\n    *,\n    preset: str,\n    contribution: str,\n    artifact: str,\n) -> str:\n    \"\"\"Replace one ATX section body without rewriting any surrounding text.\"\"\"",
+        "detail": ".specify.scripts.bash.markdown_sections",
+        "documentation": {}
+    },
+    {
+        "label": "_CODE_SPAN",
+        "kind": 5,
+        "importPath": ".specify.scripts.bash.markdown_sections",
+        "description": ".specify.scripts.bash.markdown_sections",
+        "peekOfCode": "_CODE_SPAN = re.compile(r\"(?<!`)(`+)(?!`)(.*?)(?<!`)\\1(?!`)\")\n_INLINE_LINK = re.compile(r\"\\[([^\\]]*)\\]\\(\")\ndef _link_labels(text: str) -> str:\n    parts: list[str] = []\n    cursor = 0\n    while cursor < len(text):\n        code = _CODE_SPAN.match(text, cursor)\n        if code:\n            parts.append(code[0])\n            cursor = code.end()",
+        "detail": ".specify.scripts.bash.markdown_sections",
+        "documentation": {}
+    },
+    {
+        "label": "_INLINE_LINK",
+        "kind": 5,
+        "importPath": ".specify.scripts.bash.markdown_sections",
+        "description": ".specify.scripts.bash.markdown_sections",
+        "peekOfCode": "_INLINE_LINK = re.compile(r\"\\[([^\\]]*)\\]\\(\")\ndef _link_labels(text: str) -> str:\n    parts: list[str] = []\n    cursor = 0\n    while cursor < len(text):\n        code = _CODE_SPAN.match(text, cursor)\n        if code:\n            parts.append(code[0])\n            cursor = code.end()\n            continue",
+        "detail": ".specify.scripts.bash.markdown_sections",
+        "documentation": {}
+    }
+]
