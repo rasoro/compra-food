@@ -1,0 +1,48 @@
+---
+description: Frontend rules - React, TypeScript, shadcn/ui, Tailwind, accessibility, mobile-first, no business rules in UI
+globs: **/*.tsx,**/*.ts,**/*.css,**/tailwind.config.*,**/components.json,**/package.json
+alwaysApply: false
+---
+
+# Frontend (React + TypeScript + shadcn/ui + Tailwind)
+
+Applies to frontend code. Go files are covered by `backend-go.mdc`.
+
+## Stack
+- Use only React, TypeScript, shadcn/ui and Tailwind CSS. Do not add UI kits, CSS-in-JS, state or
+  data-fetching libraries, or other dependencies without written justification and approval.
+- Prefer shadcn/ui components (composed, not forked ad hoc); style with Tailwind utilities.
+- TypeScript `strict`; no `any` without a justifying comment. Prefer types derived from the OpenAPI
+  contract over hand-written duplicates.
+
+## No authoritative business rules
+- The UI MUST NOT compute authoritative price, total, discount, fee or status. Totals shown in the
+  cart/checkout are display-only previews; the backend response is what counts.
+- Never send prices or totals as trusted input; send ids and quantities/options only.
+- Never trust or send tenant identifiers as authorization; the backend derives tenant from auth context.
+- Money arrives as integer cents; format only at display time using the currency supplied by the API (`Intl.NumberFormat`); no `float`
+  arithmetic on money.
+- Payment confirmation in the browser is only UX: show "pending" until the backend reports the
+  gateway-confirmed state.
+
+## Mobile-first public store
+- Design and style for small screens first, then scale up (`sm:`, `md:`, `lg:`).
+- Touch targets comfortable, no hover-only interactions, fast loading on mobile networks.
+
+## Accessibility
+- Semantic HTML, labels on every form control, visible keyboard focus, logical tab order, sufficient
+  contrast, `alt` text, errors announced and tied to fields.
+
+## Components
+- Small, reusable, typed props; separate presentation from data access; handle loading, empty and
+  error states, rendering API error `code`/field `details` from the standard error format.
+- Public order tracking uses the opaque token from the URL; never display or guess sequential ids.
+- No driver management, driver assignment or map/GPS tracking UI. Delivery status is a simple status
+  display (and a manual status update in the admin panel).
+
+```tsx
+// BAD: client decides the total
+const total = items.reduce((s, i) => s + i.price * i.qty, 0)
+// GOOD: render the total returned by the backend
+<span>{formatMoney(order.totalCents, order.currency)}</span>
+```

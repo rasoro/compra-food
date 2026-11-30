@@ -1,0 +1,54 @@
+---
+description: Go backend rules - layered architecture, REST API, state machines, adapters, testing, observability
+globs: **/*.go,**/go.mod,**/go.sum
+alwaysApply: false
+---
+
+# Go Backend
+
+Cross-cutting rules (tenancy, money, scope) live in `project.mdc`; SQL in `database.mdc`; security in
+`security.mdc`.
+
+## Layers (dependencies point inward, via interfaces)
+- `domain` -> `application` -> `infrastructure` and HTTP `transport`.
+- `domain` and `application` MUST NOT import HTTP frameworks, DB drivers, provider SDKs or
+  presentation types.
+- A module never imports another module's internal packages; use its public interface.
+- Business rules (pricing, totals, transitions) live in domain/application, never in handlers.
+
+## Integrations
+- Gateways, storage, notifications etc. are interfaces defined in domain/application and implemented
+  as adapters in infrastructure. They must be replaceable by fakes in tests.
+
+## REST API
+- Versioned paths (`/api/v1`). Consistent naming, pagination and date formats (UTC, RFC 3339).
+- Validate all input. Errors use one standard format: stable `code`, `message`, per-field `details`.
+- Breaking change = new version. Keep OpenAPI up to date in the same PR.
+
+## State machines
+- Order, payment and delivery each have their own state machine with documented states/transitions,
+  validated in the domain. Invalid transition -> standard error.
+- Each transition writes an immutable history record in the same transaction.
+
+## Money and idempotency
+- Amounts are `int64` cents (plus currency when needed); never `float32/float64`.
+- Persist idempotency keys; webhook and payment handlers must be safe under retries and concurrency.
+
+## Go conventions
+- Wrap errors with context (`%w`), pass `context.Context` first, no global mutable state, `gofmt` clean.
+- Structured logs with request ID and tenant ID; health endpoints (liveness, readiness) and essential
+  metrics (latency, error rate, orders, payment/webhook failures).
+
+## Tests
+- Unit tests for business rules; integration tests against real PostgreSQL for persistence,
+  authorization, multi-tenancy, checkout and payments. Table-driven where it fits.
+- Every new endpoint/query has a cross-tenant isolation test. Bug fix = regression test.
+
+```go
+// BAD: domain importing transport/DB
+import "net/http"
+// GOOD: domain depends on an interface it owns
+type OrderRepository interface {
+    Get(ctx context.Context, tenant TenantID, id OrderID) (Order, error)
+}
+```

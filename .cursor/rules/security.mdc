@@ -1,0 +1,49 @@
+---
+description: Security and privacy rules - backend authz, rate limiting, tracking tokens, webhooks, LGPD, secrets, log hygiene
+globs: **/*.go,**/*.ts,**/*.tsx,**/*.sql,**/.env*,**/Dockerfile*,**/*.yml,**/*.yaml
+alwaysApply: false
+---
+
+# Security and Privacy
+
+Complements `project.mdc` (tenancy, money) without repeating it.
+
+## Authentication and authorization
+- Every non-public endpoint enforces authentication and authorization on the backend; frontend checks
+  are UX only.
+- Authorization checks the resource's `company_id`/`store_id` against the authenticated principal.
+  Treat any tenant/price/status field from the client as untrusted.
+- New endpoints/queries ship with cross-tenant denial tests.
+
+## Input
+- Validate and sanitize all input at the transport boundary (type, size, format, allowed values);
+  use parameterized queries only (SQLC), never string-built SQL.
+- Reject unknown/invalid state transitions and reserved slugs with the standard error format, without
+  leaking internals.
+
+## Public endpoints
+- Store, checkout and tracking endpoints MUST have rate limiting. Do not add Redis for it without an
+  ADR; choose the simplest mechanism and record it.
+- Public order tracking uses a cryptographically secure random, unguessable token (`crypto/rand`,
+  sufficient entropy); never sequential ids. Responses expose only the minimum customer data.
+
+## Payments and webhooks
+- Verify webhook signatures before any processing; process idempotently (persisted key).
+- Only a verified webhook or server-to-server gateway query changes payment state. Never card data in
+  our database or logs.
+
+## Privacy (LGPD)
+- Data minimization: collect only what is necessary, for a declared purpose; checkout works without an
+  account.
+- Restrict access by role and tenant; support data subject requests (access, correction, deletion or
+  anonymization) without breaking order history/financial records.
+
+## Secrets and logging
+- No secrets, tokens, keys or credentials in the repo (code, tests, fixtures, Dockerfiles, CI); load
+  from environment/secret store. Provide only placeholder `.env.example`.
+- Logs MUST NOT contain passwords, tokens (including tracking tokens), secrets, card data, or
+  unnecessary personal data. Logs carry request and tenant correlation ids.
+
+## Dependencies
+- Adding any dependency or service needs justification and approval; prefer the standard library and
+  already-approved stack.

@@ -1,0 +1,48 @@
+---
+description: PostgreSQL rules - versioned migrations, constraints, tenant columns, SQLC, snapshots and history tables
+globs: **/*.sql,**/migrations/**,**/sqlc.yaml,**/sqlc.yml,**/queries/**
+alwaysApply: false
+---
+
+# Database (PostgreSQL)
+
+## Migrations
+- Every schema change is a versioned migration, committed with the code, and reversible (up and down).
+- Never edit an applied migration; add a new one. Never change schema by hand.
+
+## Integrity
+- Enforce integrity in the database: `NOT NULL`, `UNIQUE`, `CHECK`, and foreign keys for all references.
+- Add indexes that match real queries; in multi-tenant tables, lead composite indexes with the tenant
+  column when queries filter by it. Justify indexes in the migration or PR.
+- Timestamps are UTC (`timestamptz`).
+
+## Multi-tenancy
+- Every business table has `company_id NOT NULL` (FK to companies) and `store_id` when applicable.
+- Every query and mutation filters by `company_id` (and `store_id` when applicable). Tenant-scoped
+  uniqueness constraints include the tenant column.
+- Never join or read another module's internal tables; go through that module's public interface.
+- Store slug is globally unique (not per company) and validated against reserved words.
+
+## Money
+- Monetary columns are integers in cents (`bigint`) with a `CHECK` where sensible (e.g. `>= 0`), plus
+  an explicit currency column when necessary. Never `float`, `real`, `double precision` or `money`.
+
+## Snapshots and history
+- Order rows/items store snapshots of name, price, options, add-ons, fees, address and required
+  customer data; they do not depend on live catalog rows for display or totals.
+- State changes for order, payment and delivery are recorded in append-only history tables (UTC time,
+  previous state, new state, actor). No `UPDATE`/`DELETE` paths on history.
+- Idempotency keys for financial operations and webhooks are persisted with a `UNIQUE` constraint.
+
+## Data access
+- Prefer explicit SQL with SQLC (generated, typed code). No ORMs without an ADR.
+- Keep SQLC queries per module; generated code is not edited by hand.
+- Transactions wrap multi-step financial/state operations.
+- Integration tests run against a real PostgreSQL, not mocks.
+
+```sql
+-- BAD: no tenant filter
+SELECT * FROM orders WHERE id = $1;
+-- GOOD
+SELECT * FROM orders WHERE company_id = $1 AND id = $2;
+```

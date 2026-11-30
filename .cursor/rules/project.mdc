@@ -1,0 +1,51 @@
+---
+description: Compra Food global rules - Constitution precedence, modular monolith, multi-tenancy, scope limits, financial invariants, workflow
+alwaysApply: true
+---
+
+# Compra Food - Project Rules
+
+Source of truth: `.specify/memory/constitution.md`. It prevails over these rules and MUST NOT be edited
+here. If a rule seems to conflict with it, follow the Constitution and flag the conflict.
+
+## Architecture
+- Modular monolith. Each domain (catalog, orders, payments, deliveries, stores/tenants) has explicit
+  responsibilities. Modules talk only through each other's public interfaces, never through another
+  module's internal tables or types.
+- No microservices, Redis, queues/messaging or distributed infra without a proven need recorded in an ADR.
+- Pick the simplest solution that fits the current stage.
+
+## Multi-tenancy
+- Every business entity belongs to a company (`company_id`) and, when applicable, a store (`store_id`).
+- Every query and mutation is filtered by tenant. Tenant is derived from the authenticated context on
+  the backend, never from client-sent data. Model supports many stores per company (MVP uses one).
+- Cross-company access must be impossible and covered by automated tests.
+
+## Out of scope (do NOT implement, do NOT scaffold)
+- Driver registration/management/assignment, driver app, GPS tracking.
+- Marketplace with several establishments in one public store.
+- Delivery is executed externally: the system only records status and history, updated manually in the
+  admin panel.
+- Any other out-of-scope feature needs explicit approval first.
+
+## Financial invariants (non-negotiable)
+- Money = integer in the smallest unit (cents); never `float`.
+- Backend recalculates prices, discounts, fees and totals from the catalog; client values are ignored.
+- Financial operations and webhooks are idempotent. Only the gateway's verified confirmation changes
+  payment state, never the browser's.
+- Orders keep snapshots of commercial data; product/price changes never alter existing orders.
+
+## Lifecycle and history
+- Order, payment and delivery have independent, documented state machines; invalid transitions are rejected.
+- Every state change writes an immutable history record (UTC time, previous/new state, actor).
+
+## Workflow and governance
+- Follow Spec Kit: specify -> plan -> tasks -> implement, with the plan's Constitution Check.
+- Scope changes go into spec/plan/tasks before code. Significant architectural changes need an ADR in
+  `docs/adr/` (sequentially numbered).
+- Do not add technologies, libraries or external services without written justification and approval.
+- PRs: pass lint/build/tests, include tenant isolation tests for new endpoints/queries, reversible
+  migrations for schema changes, updated OpenAPI, and reference the spec and acceptance criteria.
+- Bug fixes include a regression test. Deviations go in "Complexity Tracking" (and an ADR if architectural).
+
+Stack-specific rules: `backend-go.mdc`, `frontend-react.mdc`, `database.mdc`, `security.mdc`.
