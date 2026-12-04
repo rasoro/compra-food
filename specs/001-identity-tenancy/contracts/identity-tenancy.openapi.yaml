@@ -1,0 +1,914 @@
+openapi: 3.1.0
+info:
+  title: Compra Food — Identity & Tenancy API
+  version: 1.0.0
+  description: |
+    Contract for feature 001 (Identity & Tenancy). Path version `/api/v1` (Constitution VI).
+
+    Cross-cutting rules:
+    - The tenant (company) is always the **session's active company** (`PUT /api/v1/session/active-company`),
+      never a company identifier sent in the path, query or body on company-scoped operations
+      (FR-045, FR-046). Membership and invitation IDs in the path are always resolved within the
+      active company; an ID from another company responds `RESOURCE_NOT_FOUND` (FR-047).
+    - Authentication via the `__Host-session` session cookie (ADR-0001). Unsafe methods require a valid
+      `Origin` (R4).
+    - All failures use the `Error` format with a stable code and per-field details.
+    - Dates in RFC 3339 UTC.
+    - Lists use cursor pagination: `limit` (1–100, default 20) and an opaque `cursor`.
+    - The `x-permission` extension indicates the required company permission (spec matrix). Operations
+      without `x-permission` are public (with `security: []` and `x-rate-limit`) or require only an
+      authenticated session (own account, company creation, active company selection, logout). Account
+      operations that change data require an active user. Operations without a declaration are denied by
+      default (FR-041).
+servers:
+  - url: https://api.compra-food.example/api/v1
+    description: Example — replace with the real URL.
+security:
+  - sessionCookie: []
+
+tags:
+  - name: Auth
+  - name: Account
+  - name: Companies
+  - name: Company
+  - name: Members
+  - name: Invitations
+  - name: Audit
+  - name: Health
+
+paths:
+  /auth/signup:
+    post:
+      tags: [Auth]
+      operationId: signUp
+      summary: User sign-up (neutral response)
+      description: Identical response for new and already registered email (FR-003, AC-1.2). Limit per origin.
+      security: []
+      x-rate-limit: signup
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SignUpRequest'}
+      responses:
+        '202':
+          description: Request received. Check your email.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Accepted'}
+        '422': {$ref: '#/components/responses/Error'}
+        '429': {$ref: '#/components/responses/Error'}
+
+  /auth/email-verification/confirm:
+    post:
+      tags: [Auth]
+      operationId: confirmEmailVerification
+      summary: Confirms the email with a single-use token
+      security: []
+      x-rate-limit: token-attempts
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/TokenRequest'}
+      responses:
+        '200':
+          description: Email verified; account active.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/UserResponse'}
+        '400': {$ref: '#/components/responses/Error'}   # TOKEN_INVALID_OR_EXPIRED
+        '429': {$ref: '#/components/responses/Error'}
+
+  /auth/sessions:
+    post:
+      tags: [Auth]
+      operationId: logIn
+      summary: Authenticates and creates a session
+      description: |
+        Invalid credentials and a nonexistent email receive the same response (FR-012).
+        A user pending verification authenticates, but cannot create a company (AC-1.5).
+        If there is exactly one active membership, it is selected automatically (FR-039).
+      security: []
+      x-rate-limit: login
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/LoginRequest'}
+      responses:
+        '200':
+          description: Session created. `__Host-session` cookie set.
+          headers:
+            Set-Cookie:
+              schema: {type: string}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/LoginResponse'}
+        '401': {$ref: '#/components/responses/Error'}   # AUTH_INVALID_CREDENTIALS
+        '429': {$ref: '#/components/responses/Error'}   # AUTH_RATE_LIMITED
+        '422': {$ref: '#/components/responses/Error'}
+
+    delete:
+      tags: [Auth]
+      operationId: logOut
+      summary: Ends the current session
+      responses:
+        '204': {description: Session revoked.}
+        '401': {$ref: '#/components/responses/Error'}
+
+  /auth/sessions/revoke-all:
+    post:
+      tags: [Auth]
+      operationId: revokeAllSessions
+      summary: Ends all of the user's sessions, including the current one (AC-1.11)
+      responses:
+        '204': {description: All sessions revoked.}
+        '401': {$ref: '#/components/responses/Error'}
+
+  /auth/password-reset/requests:
+    post:
+      tags: [Auth]
+      operationId: requestPasswordReset
+      summary: Requests a password reset (neutral response)
+      security: []
+      x-rate-limit: password-reset
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/EmailRequest'}
+      responses:
+        '202':
+          description: If the email exists, a message was sent.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Accepted'}
+        '422': {$ref: '#/components/responses/Error'}
+        '429': {$ref: '#/components/responses/Error'}
+
+  /auth/password-reset/confirm:
+    post:
+      tags: [Auth]
+      operationId: confirmPasswordReset
+      summary: Completes the reset and revokes all sessions
+      security: []
+      x-rate-limit: token-attempts
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PasswordResetConfirm'}
+      responses:
+        '204': {description: Password changed; sessions revoked; account holder notified.}
+        '400': {$ref: '#/components/responses/Error'}   # TOKEN_INVALID_OR_EXPIRED
+        '422': {$ref: '#/components/responses/Error'}   # VALIDATION_FAILED (token preserved)
+        '429': {$ref: '#/components/responses/Error'}
+
+  /me:
+    get:
+      tags: [Account]
+      operationId: getMe
+      summary: Retrieves the user's own account (includes those pending verification)
+      responses:
+        '200':
+          description: Authenticated user's account.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/UserResponse'}
+        '401': {$ref: '#/components/responses/Error'}
+    patch:
+      tags: [Account]
+      operationId: updateMe
+      summary: Updates the display name (active user; FR-008)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/UpdateMeRequest'}
+      responses:
+        '200':
+          description: Updated.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/UserResponse'}
+        '403': {$ref: '#/components/responses/Error'}   # AUTH_EMAIL_NOT_VERIFIED
+        '422': {$ref: '#/components/responses/Error'}
+
+  /me/email-verification/resend:
+    post:
+      tags: [Account]
+      operationId: resendEmailVerification
+      summary: Resends verification for a pending account
+      x-rate-limit: resend-verification
+      responses:
+        '202': {description: Request received.}
+        '401': {$ref: '#/components/responses/Error'}
+        '429': {$ref: '#/components/responses/Error'}
+
+  /me/password-change:
+    post:
+      tags: [Account]
+      operationId: changePassword
+      summary: Changes the password using the current password; revokes the other sessions (FR-010)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PasswordChangeRequest'}
+      responses:
+        '204': {description: Password changed; other sessions revoked.}
+        '401': {$ref: '#/components/responses/Error'}   # AUTH_INVALID_CREDENTIALS (current password)
+        '422': {$ref: '#/components/responses/Error'}
+
+  /me/email-change:
+    post:
+      tags: [Account]
+      operationId: requestEmailChange
+      summary: Requests an email change with password confirmation (neutral response)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/EmailChangeRequest'}
+      responses:
+        '202': {description: If the new email is available, a confirmation was sent.}
+        '401': {$ref: '#/components/responses/Error'}   # incorrect password
+        '422': {$ref: '#/components/responses/Error'}
+        '429': {$ref: '#/components/responses/Error'}
+
+  /me/email-change/confirm:
+    post:
+      tags: [Account]
+      operationId: confirmEmailChange
+      summary: Confirms the new email (takes effect only after this confirmation)
+      x-rate-limit: token-attempts
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/TokenRequest'}
+      responses:
+        '200':
+          description: Email changed; old email notified.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/UserResponse'}
+        '400': {$ref: '#/components/responses/Error'}   # TOKEN_INVALID_OR_EXPIRED (includes email already in use)
+        '429': {$ref: '#/components/responses/Error'}
+
+  /me/deletion:
+    post:
+      tags: [Account]
+      operationId: deleteMyAccount
+      summary: Deletes the user's own account (LGPD; FR-055)
+      description: Blocked if the user is the sole Owner of any company (`SOLE_OWNER_BLOCKS_DELETION`).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PasswordConfirmRequest'}
+      responses:
+        '204': {description: Account deleted; sessions revoked.}
+        '401': {$ref: '#/components/responses/Error'}   # incorrect password
+        '409': {$ref: '#/components/responses/Error'}   # SOLE_OWNER_BLOCKS_DELETION
+
+  /me/companies:
+    get:
+      tags: [Companies]
+      operationId: listMyCompanies
+      summary: Lists the companies with an active membership and the role in each (AC-5.13)
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Page of companies.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MyCompaniesPage'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}   # AUTH_EMAIL_NOT_VERIFIED
+
+  /companies:
+    post:
+      tags: [Companies]
+      operationId: createCompany
+      summary: Creates a company; the creator becomes Owner and the company becomes active in the session (FR-022)
+      description: Requires an active user (AUTH_EMAIL_NOT_VERIFIED otherwise). Idempotent via the `Idempotency-Key` header (FR-023).
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: {type: string, minLength: 1, maxLength: 255}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreateCompanyRequest'}
+      responses:
+        '201':
+          description: Company created (or equivalent response for a resubmission with the same key).
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CompanyResponse'}
+        '403': {$ref: '#/components/responses/Error'}   # AUTH_EMAIL_NOT_VERIFIED
+        '409': {$ref: '#/components/responses/Error'}   # IDEMPOTENCY_KEY_REUSED
+        '422': {$ref: '#/components/responses/Error'}   # VALIDATION_FAILED (name, Idempotency-Key)
+
+  /session/active-company:
+    put:
+      tags: [Companies]
+      operationId: selectActiveCompany
+      summary: Selects the session's active company (validated against active memberships; FR-038)
+      description: For a deactivated company, only the Owner can select it (BR-010).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SelectCompanyRequest'}
+      responses:
+        '200':
+          description: Active company set.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CompanyResponse'}
+        '401': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}   # RESOURCE_NOT_FOUND (no active membership)
+        '409': {$ref: '#/components/responses/Error'}   # COMPANY_NOT_ACTIVE
+
+  /company:
+    get:
+      tags: [Company]
+      operationId: getActiveCompany
+      summary: Retrieves the active company
+      x-permission: company:read
+      responses:
+        '200':
+          description: Active company.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CompanyResponse'}
+        '401': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}   # AUTH_COMPANY_NOT_SELECTED
+    patch:
+      tags: [Company]
+      operationId: updateActiveCompany
+      summary: Edits the company name (FR-025)
+      x-permission: company:update
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/UpdateCompanyRequest'}
+      responses:
+        '200':
+          description: Updated.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CompanyResponse'}
+        '403': {$ref: '#/components/responses/Error'}   # PERMISSION_DENIED
+        '409': {$ref: '#/components/responses/Error'}   # AUTH_COMPANY_NOT_SELECTED / COMPANY_NOT_ACTIVE
+        '422': {$ref: '#/components/responses/Error'}
+
+  /company/deactivation:
+    post:
+      tags: [Company]
+      operationId: deactivateCompany
+      summary: Deactivates the company (password confirmed; pending invitations revoked; AC-7.1)
+      x-permission: company:lifecycle
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PasswordConfirmRequest'}
+      responses:
+        '200':
+          description: Company deactivated.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CompanyResponse'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}   # INVALID_STATE_TRANSITION / COMPANY_NOT_ACTIVE
+
+  /company/reactivation:
+    post:
+      tags: [Company]
+      operationId: reactivateCompany
+      summary: Reactivates a deactivated company within the 30-day window (AC-7.2)
+      x-permission: company:lifecycle
+      responses:
+        '200':
+          description: Company reactivated.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CompanyResponse'}
+        '403': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}   # INVALID_STATE_TRANSITION (active or window expired)
+
+  /company/members:
+    get:
+      tags: [Members]
+      operationId: listMembers
+      summary: Lists the active company's members (role and state)
+      x-permission: members:read
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Page of members.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MembersPage'}
+        '403': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+
+  /company/members/{membershipId}:
+    parameters:
+      - $ref: '#/components/parameters/MembershipId'
+    patch:
+      tags: [Members]
+      operationId: changeMemberRole
+      summary: Changes a member's role (Owner only; never their own; AC-4.4)
+      description: Promoting someone to Owner requires `password` (FR-021).
+      x-permission: members:role
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ChangeRoleRequest'}
+      responses:
+        '200':
+          description: Role changed.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MemberResponse'}
+        '401': {$ref: '#/components/responses/Error'}   # incorrect password on promotion
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}   # LAST_OWNER_REQUIRED
+    delete:
+      tags: [Members]
+      operationId: removeMember
+      summary: "Removes a member (Administrator can only remove Operator; AC-4.3)"
+      x-permission: members:manage
+      responses:
+        '204': {description: Membership removed; access lost immediately.}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}   # LAST_OWNER_REQUIRED
+
+  /company/membership/leave:
+    post:
+      tags: [Members]
+      operationId: leaveCompany
+      summary: Leaves the active company (AC-5.11)
+      x-permission: membership:leave
+      responses:
+        '204': {description: Membership removed.}
+        '401': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}   # LAST_OWNER_REQUIRED / AUTH_COMPANY_NOT_SELECTED
+
+  /company/invitations:
+    get:
+      tags: [Invitations]
+      operationId: listInvitations
+      summary: Lists pending invitations (without tokens; AC-5.9)
+      x-permission: invitations:manage
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Page of invitations.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/InvitationsPage'}
+        '403': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+    post:
+      tags: [Invitations]
+      operationId: createInvitation
+      summary: Issues a named invitation (AC-5.1; a new invitation revokes the previous one, AC-5.2)
+      x-permission: invitations:manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreateInvitationRequest'}
+      responses:
+        '201':
+          description: Invitation created; email sent.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/InvitationResponse'}
+        '403': {$ref: '#/components/responses/Error'}   # PERMISSION_DENIED (role above what is allowed)
+        '409': {$ref: '#/components/responses/Error'}   # ALREADY_MEMBER
+        '422': {$ref: '#/components/responses/Error'}
+
+  /company/invitations/{invitationId}:
+    parameters:
+      - $ref: '#/components/parameters/InvitationId'
+    delete:
+      tags: [Invitations]
+      operationId: revokeInvitation
+      summary: Revokes a pending invitation (AC-5.8)
+      x-permission: invitations:manage
+      responses:
+        '204': {description: Invitation revoked.}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}   # INVALID_STATE_TRANSITION
+
+  /invitations/accept:
+    post:
+      tags: [Invitations]
+      operationId: acceptInvitation
+      summary: Accepts an invitation with an authenticated user whose email matches the invitee (AC-5.3)
+      description: Does not require an active company. A pending user cannot accept (FR-007).
+      x-rate-limit: token-attempts
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/TokenRequest'}
+      responses:
+        '200':
+          description: Membership created.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MyCompanyResponse'}
+        '400': {$ref: '#/components/responses/Error'}   # TOKEN_INVALID_OR_EXPIRED
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}   # EMAIL_MISMATCH / AUTH_EMAIL_NOT_VERIFIED
+        '429': {$ref: '#/components/responses/Error'}
+
+  /invitations/signup:
+    post:
+      tags: [Invitations]
+      operationId: signUpFromInvitation
+      summary: Signs up via the invitation link; the account starts active with the invited email (AC-5.4)
+      security: []
+      x-rate-limit: token-attempts
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/InvitationSignUpRequest'}
+      responses:
+        '201':
+          description: Account created and membership created. Subsequent authentication via `POST /auth/sessions`.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/UserResponse'}
+        '400': {$ref: '#/components/responses/Error'}   # TOKEN_INVALID_OR_EXPIRED
+        '422': {$ref: '#/components/responses/Error'}   # VALIDATION_FAILED
+        '429': {$ref: '#/components/responses/Error'}
+
+  /company/audit-events:
+    get:
+      tags: [Audit]
+      operationId: listAuditEvents
+      summary: Retrieves the active company's audit events (read-only; FR-064)
+      x-permission: audit:read
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Page of events (no secrets; origin only if still retained).
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AuditEventsPage'}
+        '403': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+
+  /healthz:
+    get:
+      tags: [Health]
+      operationId: liveness
+      summary: Process liveness
+      security: []
+      servers: [{url: /}]
+      responses:
+        '200': {description: OK}
+
+  /readyz:
+    get:
+      tags: [Health]
+      operationId: readiness
+      summary: Readiness (database available and application role without BYPASSRLS)
+      security: []
+      servers: [{url: /}]
+      responses:
+        '200': {description: Ready}
+        '503': {description: Not ready}
+
+components:
+  securitySchemes:
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: __Host-session
+      description: Opaque session token (ADR-0001). The server stores only the SHA-256.
+
+  parameters:
+    Limit:
+      name: limit
+      in: query
+      schema: {type: integer, minimum: 1, maximum: 100, default: 20}
+    Cursor:
+      name: cursor
+      in: query
+      schema: {type: string}
+    MembershipId:
+      name: membershipId
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
+    InvitationId:
+      name: invitationId
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
+
+  responses:
+    Error:
+      description: Standardized error. Possible codes are described in `ErrorCode`.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ErrorEnvelope'}
+
+  schemas:
+    ErrorCode:
+      type: string
+      description: |
+        Stable codes. Spec catalog (section "Error catalog") plus those added in the plan:
+        IDEMPOTENCY_KEY_REUSED (409), REQUEST_ORIGIN_REJECTED (403), INTERNAL_ERROR (500).
+      enum:
+        - VALIDATION_FAILED
+        - AUTH_INVALID_CREDENTIALS
+        - AUTH_SESSION_REQUIRED
+        - AUTH_RATE_LIMITED
+        - AUTH_EMAIL_NOT_VERIFIED
+        - AUTH_COMPANY_NOT_SELECTED
+        - PERMISSION_DENIED
+        - RESOURCE_NOT_FOUND
+        - TOKEN_INVALID_OR_EXPIRED
+        - EMAIL_MISMATCH
+        - ALREADY_MEMBER
+        - LAST_OWNER_REQUIRED
+        - SOLE_OWNER_BLOCKS_DELETION
+        - COMPANY_NOT_ACTIVE
+        - INVALID_STATE_TRANSITION
+        - IDEMPOTENCY_KEY_REUSED
+        - REQUEST_ORIGIN_REJECTED
+        - INTERNAL_ERROR
+
+    ErrorEnvelope:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message, request_id]
+          properties:
+            code: {$ref: '#/components/schemas/ErrorCode'}
+            message: {type: string, description: "Neutral message, without internal details."}
+            request_id: {type: string}
+            details:
+              type: array
+              items:
+                type: object
+                required: [field, code]
+                properties:
+                  field: {type: string}
+                  code: {type: string}
+                  message: {type: string}
+
+    Accepted:
+      type: object
+      properties:
+        status: {type: string, enum: [accepted]}
+
+    EmailRequest:
+      type: object
+      required: [email]
+      properties:
+        email: {type: string, format: email, maxLength: 254}
+
+    SignUpRequest:
+      type: object
+      required: [email, password, display_name]
+      properties:
+        email: {type: string, format: email, maxLength: 254}
+        password: {type: string, minLength: 10, maxLength: 128, writeOnly: true}
+        display_name: {type: string, minLength: 1, maxLength: 120}
+
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email: {type: string, format: email, maxLength: 254}
+        password: {type: string, maxLength: 128, writeOnly: true}
+
+    LoginResponse:
+      type: object
+      required: [user, active_company_id]
+      properties:
+        user: {$ref: '#/components/schemas/UserResponse'}
+        active_company_id: {type: [string, 'null'], format: uuid}
+
+    TokenRequest:
+      type: object
+      required: [token]
+      properties:
+        token: {type: string, minLength: 16, maxLength: 256, writeOnly: true}
+
+    PasswordResetConfirm:
+      type: object
+      required: [token, new_password]
+      properties:
+        token: {type: string, minLength: 16, maxLength: 256, writeOnly: true}
+        new_password: {type: string, minLength: 10, maxLength: 128, writeOnly: true}
+
+    PasswordChangeRequest:
+      type: object
+      required: [current_password, new_password]
+      properties:
+        current_password: {type: string, maxLength: 128, writeOnly: true}
+        new_password: {type: string, minLength: 10, maxLength: 128, writeOnly: true}
+
+    PasswordConfirmRequest:
+      type: object
+      required: [password]
+      properties:
+        password: {type: string, maxLength: 128, writeOnly: true}
+
+    EmailChangeRequest:
+      type: object
+      required: [password, new_email]
+      properties:
+        password: {type: string, maxLength: 128, writeOnly: true}
+        new_email: {type: string, format: email, maxLength: 254}
+
+    UpdateMeRequest:
+      type: object
+      required: [display_name]
+      properties:
+        display_name: {type: string, minLength: 1, maxLength: 120}
+
+    UserResponse:
+      type: object
+      required: [id, state, created_at]
+      properties:
+        id: {type: string, format: uuid}
+        email: {type: [string, 'null']}
+        display_name: {type: [string, 'null']}
+        state: {type: string, enum: [pending_verification, active]}
+        email_verified: {type: boolean}
+        created_at: {type: string, format: date-time}
+
+    CreateCompanyRequest:
+      type: object
+      required: [name]
+      properties:
+        name: {type: string, minLength: 1, maxLength: 120}
+
+    UpdateCompanyRequest:
+      type: object
+      required: [name]
+      properties:
+        name: {type: string, minLength: 1, maxLength: 120}
+
+    SelectCompanyRequest:
+      type: object
+      required: [company_id]
+      properties:
+        company_id: {type: string, format: uuid}
+
+    CompanyResponse:
+      type: object
+      required: [id, name, state, role]
+      properties:
+        id: {type: string, format: uuid}
+        name: {type: string}
+        state: {type: string, enum: [active, deactivated]}
+        role: {type: string, enum: [owner, admin, operator], description: Role of the authenticated user in this company.}
+        reactivation_deadline: {type: [string, 'null'], format: date-time}
+
+    MyCompanyResponse:
+      type: object
+      required: [company, role]
+      properties:
+        company: {$ref: '#/components/schemas/CompanyResponse'}
+        role: {type: string, enum: [owner, admin, operator]}
+
+    MyCompaniesPage:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: array
+          items: {$ref: '#/components/schemas/MyCompanyResponse'}
+        next_cursor: {type: [string, 'null']}
+
+    MemberResponse:
+      type: object
+      required: [id, user_id, role, state, created_at]
+      properties:
+        id: {type: string, format: uuid, description: Membership ID.}
+        user_id: {type: string, format: uuid}
+        email: {type: string, description: Visible only to owner/admin of the same company (LGPD).}
+        display_name: {type: string}
+        role: {type: string, enum: [owner, admin, operator]}
+        state: {type: string, enum: [active, removed]}
+        created_at: {type: string, format: date-time}
+
+    MembersPage:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: array
+          items: {$ref: '#/components/schemas/MemberResponse'}
+        next_cursor: {type: [string, 'null']}
+
+    ChangeRoleRequest:
+      type: object
+      required: [role]
+      properties:
+        role: {type: string, enum: [owner, admin, operator]}
+        password: {type: string, maxLength: 128, writeOnly: true, description: Required when promoting to owner.}
+
+    CreateInvitationRequest:
+      type: object
+      required: [email, role]
+      properties:
+        email: {type: string, format: email, maxLength: 254}
+        role: {type: string, enum: [owner, admin, operator]}
+
+    InvitationResponse:
+      type: object
+      required: [id, email, role, state, expires_at]
+      properties:
+        id: {type: string, format: uuid}
+        email: {type: string}
+        role: {type: string, enum: [owner, admin, operator]}
+        state: {type: string, enum: [pending, accepted, revoked, expired]}
+        expires_at: {type: string, format: date-time}
+
+    InvitationsPage:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: array
+          items: {$ref: '#/components/schemas/InvitationResponse'}
+        next_cursor: {type: [string, 'null']}
+
+    InvitationSignUpRequest:
+      type: object
+      required: [token, display_name, password]
+      properties:
+        token: {type: string, minLength: 16, maxLength: 256, writeOnly: true}
+        display_name: {type: string, minLength: 1, maxLength: 120}
+        password: {type: string, minLength: 10, maxLength: 128, writeOnly: true}
+
+    AuditEventResponse:
+      type: object
+      required: [id, event_type, actor_type, occurred_at]
+      properties:
+        id: {type: string}
+        event_type: {type: string}
+        actor_type: {type: string, enum: [user, system, anonymous]}
+        actor_user_id: {type: [string, 'null'], format: uuid, description: Opaque after the user is deleted.}
+        subject_id: {type: [string, 'null'], format: uuid}
+        details: {type: object, additionalProperties: true}
+        origin_ip: {type: [string, 'null'], description: Preserved even after the author's account is deleted (FR-063).}
+        user_agent: {type: [string, 'null'], description: Preserved even after the author's account is deleted (FR-063).}
+        request_id: {type: string}
+        occurred_at: {type: string, format: date-time}
+
+    AuditEventsPage:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: array
+          items: {$ref: '#/components/schemas/AuditEventResponse'}
+        next_cursor: {type: [string, 'null']}
+
+x-permissions-matrix:
+  # Roles per company. "—" = denied. Target rules (ManageableRoles) applied in the domain.
+  company:read: [owner, admin, operator]
+  company:update: [owner, admin]
+  company:lifecycle: [owner]          # deactivate/reactivate
+  members:read: [owner, admin]
+  members:role: [owner]               # change role; never their own
+  members:manage: [owner, admin]      # remove; admin only Operator
+  invitations:manage: [owner, admin]  # issue/revoke/list; admin only Operator
+  membership:leave: [owner, admin, operator]
+  audit:read: [owner, admin]
